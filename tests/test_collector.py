@@ -89,7 +89,11 @@ class CapacityParsingTests(unittest.TestCase):
     def test_a_full_window_reports_when_it_ran_out(self):
         series = [{'hour': '2026-10-20T00:00:00Z', 'requests': 5, 'failed_requests': 0},
                   {'hour': '2026-10-20T03:00:00Z', 'requests': 9, 'failed_requests': 1},
-                  {'hour': '2026-10-20T04:00:00Z', 'requests': 4, 'failed_requests': 4}]
+                  {'hour': '2026-10-20T04:00:00Z', 'requests': 4, 'failed_requests': 4},
+                  {'hour': 'invalid', 'requests': 8},
+                  {'requests': 8},
+                  {'hour': '2026-10-20T05:00:00Z', 'requests': '8'},
+                  None]
         begin = collector.dt.datetime(2026, 10, 20, tzinfo=collector.dt.timezone.utc).timestamp()
         with tempfile.TemporaryDirectory() as directory, patch.object(collector, 'cache_dir', return_value=Path(directory)), \
                 patch.object(collector, 'management', return_value={'series': series}) as asked:

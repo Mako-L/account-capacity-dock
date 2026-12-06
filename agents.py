@@ -24,7 +24,7 @@ import sys
 import time
 import urllib.request
 
-from platform_paths import cache_dir
+from platform_paths import cache_dir, write_private_json
 
 HOME = Path.home()
 CLAUDE = Path(os.environ.get('CLAUDE_CONFIG_DIR', HOME / '.claude'))
@@ -564,7 +564,8 @@ def process_starts(pids):
         return {}
     try:
         out = subprocess.run(['ps', '-o', 'pid=,lstart=', '-p', ','.join(map(str, pids))],
-                             capture_output=True, text=True, timeout=5).stdout
+                             capture_output=True, text=True, timeout=5,
+                             env=dict(os.environ, LC_ALL='C')).stdout
     except (OSError, subprocess.SubprocessError):
         return {}
     starts = {}
@@ -975,7 +976,8 @@ def collect(run_observer=False):
             agent['subagents'] = []
             agents.append(agent)
 
-    if run_observer and setting('AGENT_OBSERVER', '1') != '0':
+    observer_enabled = setting('AGENT_OBSERVER') == '1'
+    if run_observer and observer_enabled:
         run_observers(agents, parsed, observed_dir, now)
         run_sub_observers(watch, parsed, observed_dir, now)
         for agent in agents:
@@ -999,15 +1001,11 @@ def collect(run_observer=False):
         seen.setdefault(agent['id'], now)
     agents.sort(key=lambda a: (seen[a['id']], a['id']))
     live = {s['sessionId'] for s in sessions}
-    snapshot = {'at': now, 'agents': agents, 'seen': seen, 'stepTimes': step_times, 'usage': {k: v for k, v in USAGE.items() if os.path.exists(k)}, 'rollouts': rollouts, 'workflows': workflows, 'observer': setting('AGENT_OBSERVER', '1') != '0', 'parsed': parsed,
+    snapshot = {'at': now, 'agents': agents, 'seen': seen, 'stepTimes': step_times, 'usage': {k: v for k, v in USAGE.items() if os.path.exists(k)}, 'rollouts': rollouts, 'workflows': workflows, 'observer': observer_enabled, 'parsed': parsed,
                 'pids': {str(pid): pane for pid, pane in by_pid.items()},
                 'sessions': checked,
                 'transcripts': {k: v for k, v in transcripts.items() if k in live}}
-    SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
-    # The dock and the GPUIX app both run this, so each writer gets its own temporary file.
-    temporary = SNAPSHOT.with_suffix(f'.{os.getpid()}.tmp')
-    temporary.write_text(json.dumps(snapshot))
-    temporary.replace(SNAPSHOT)
+    write_private_json(SNAPSHOT, snapshot)
     return snapshot
 
 

@@ -390,8 +390,9 @@ The steps come from the first source that has them:
    It names the task and the steps through your proxy, with `claude-haiku-5-5`, in
    plain Simplified Technical English. It runs at most once a minute per agent, and
    only after new events. Each call sends only the last report and the events after
-   it, so a busy agent costs a few hundred tokens a minute. Turn it off in
-   Settings, or set `AGENT_OBSERVER=0`. `AGENT_OBSERVER_MODEL` picks another model.
+   it, so a busy agent costs a few hundred tokens a minute. The observer is off by
+   default. Enable it in Settings or set `AGENT_OBSERVER=1`. The environment
+   variable overrides Settings. `AGENT_OBSERVER_MODEL` picks another model.
 
 Without any of these, the widget still shows the live tool calls. The agents widget
 only reads files, `ps` and Herdr's socket. It never changes an agent.
