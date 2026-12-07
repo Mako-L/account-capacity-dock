@@ -11,13 +11,12 @@ import re
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from codeburn_usage import collect_usage
-from platform_paths import cache_dir
+from platform_paths import cache_dir, write_private_json as write_private
 
 HOME = Path.home()
 CACHE = cache_dir() / 'snapshot.json'
@@ -159,8 +158,17 @@ def used_up_in(source, begin, end):
         series = management('plugins/cap-token-usage-tracker/stats?' + query, root='/v0/resource/').get('series') or []
     except (OSError, ValueError, RuntimeError, urllib.error.URLError):
         return held[1] if held else None
-    hours = [dt.datetime.fromisoformat(row['hour'].replace('Z', '+00:00')).timestamp() for row in series
-             if (row.get('requests') or 0) > (row.get('failed_requests') or 0)]
+    hours = []
+    for row in series:
+        if not isinstance(row, dict):
+            continue
+        requests, failed = row.get('requests') or 0, row.get('failed_requests') or 0
+        if not isinstance(requests, int) or not isinstance(failed, int) or requests <= failed:
+            continue
+        hour = row.get('hour')
+        timestamp = iso_timestamp(hour) if isinstance(hour, str) else None
+        if timestamp is not None:
+            hours.append(timestamp)
     result = max(hours) + 3600 - begin if hours else None
     cache[query] = (time.time(), result)
     write_private(path, cache)
@@ -403,12 +411,14 @@ def local_logins():
                 result = subprocess.run(['/usr/bin/security', 'find-generic-password', '-s', 'Claude Code-credentials', '-w'],
                                         capture_output=True, text=True, timeout=5, check=True)
                 login = json.loads(result.stdout).get('claudeAiOauth') or {}
-            except (OSError, subprocess.SubprocessError, ValueError):
+            except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
                 login = {}
         identity = who.get('organizationUuid') or who.get('emailAddress') or str(folder)
         entry = account('Claude', who.get('emailAddress'), identity, plan=who.get('organizationName') or '', source='Claude Code login')
         fresh = login.get('accessToken') and (login.get('expiresAt') or 0) / 1000 > time.time() + 60
-        if not fresh:
+        if not login.get('accessToken'):
+            entry['message'] = 'Could not read the Claude Code login. Check Keychain access or sign in with claude.'
+        elif not fresh:
             entry['message'] = 'The Claude Code login expired. Run claude once to renew it.'
         claude[identity] = (entry, ('https://api.anthropic.com/api/oauth/usage', {
             'Authorization': 'Bearer ' + login['accessToken'], 'anthropic-beta': 'oauth-2025-04-20'}) if fresh else None)
@@ -597,18 +607,6 @@ def quota_file():
     proxy = proxy_path('CLAUDE_PROXY_DIR', 'claude-proxy')
     # A remote proxy cannot read a file on this machine.
     return None if setting('PROXY_URL', '') or not (proxy / 'auths').is_dir() else proxy / 'state/quota.json'
-
-
-def write_private(path, data):
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    handle, name = tempfile.mkstemp(dir=path.parent, prefix='.' + path.stem + '-')
-    try:
-        with os.fdopen(handle, 'w') as stream:
-            json.dump(data, stream, separators=(',', ':'))
-        os.replace(name, path)
-    finally:
-        if os.path.exists(name):
-            os.unlink(name)
 
 
 def delete_from_proxy(entry):

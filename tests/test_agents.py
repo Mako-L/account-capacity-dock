@@ -237,6 +237,28 @@ class ClaudeSessionTests(unittest.TestCase):
 
 
 class ObserverInputTests(unittest.TestCase):
+    def test_collection_writes_a_private_snapshot_and_requires_observer_opt_in(self):
+        with tempfile.TemporaryDirectory() as directory:
+            snapshot = Path(directory) / 'cache' / 'agents.json'
+            with mock.patch.multiple(agents, SNAPSHOT=snapshot, USAGE={},
+                                     **{name: mock.DEFAULT for name in (
+                                         'herdr_agents', 'claude_sessions', 'codex_processes',
+                                         'pane_of', 'run_observers', 'run_sub_observers', 'setting',
+                                     )}) as patched:
+                patched['herdr_agents'].return_value = []
+                patched['claude_sessions'].return_value = []
+                patched['codex_processes'].return_value = []
+                patched['pane_of'].return_value = {}
+                patched['setting'].return_value = ''
+                self.assertFalse(agents.collect(run_observer=True)['observer'])
+                patched['run_observers'].assert_not_called()
+                if os.name == 'posix':
+                    self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(snapshot.parent.stat().st_mode & 0o777, 0o700)
+                patched['setting'].return_value = '1'
+                self.assertTrue(agents.collect(run_observer=True)['observer'])
+                patched['run_observers'].assert_called_once()
+
     def test_sends_only_events_after_the_last_report(self):
         found = {'prompt': 'Fix login', 'activity': [
             {'at': 10, 'text': 'Read old.py', 'kind': 'tool'}, {'at': 20, 'text': 'Edit new.py', 'kind': 'tool'}]}

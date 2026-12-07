@@ -117,16 +117,23 @@ final class CapacityStore: ObservableObject {
     var showsAgents: Bool { agentsInDock && dockMode == "agents" }
     private var timer: Timer?
     private var usageProcess: Process?
+    private let cacheDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Mako Capacity")
+    private let usageDayFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
     private var queuedAction: [String] = []
 
     init() {
-        let cache = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Mako Capacity/snapshot.json")
+        let cache = cacheDirectory.appendingPathComponent("snapshot.json")
         if let data = try? Data(contentsOf: cache), let snapshot = try? JSONDecoder().decode(CapacitySnapshot.self, from: data) {
             accounts = snapshot.accounts
             hidden = snapshot.hidden ?? [:]
         }
         refresh()
-        refreshUsage()
         timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
@@ -186,6 +193,14 @@ final class CapacityStore: ObservableObject {
 
     func refreshUsage() {
         guard usageProcess?.isRunning != true else { return }
+        let now = Date()
+        let cache = cacheDirectory.appendingPathComponent("codeburn-usage.json")
+        if let data = try? Data(contentsOf: cache),
+           let metadata = try? JSONDecoder().decode(UsageCacheMetadata.self, from: data),
+           metadata.nextPollAt > now.timeIntervalSince1970,
+           metadata.day == usageDayFormatter.string(from: now) {
+            return
+        }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         process.arguments = [Bundle.main.resourceURL!.appendingPathComponent("codeburn_usage.py").path]
@@ -193,6 +208,11 @@ final class CapacityStore: ObservableObject {
         process.standardError = FileHandle.nullDevice
         usageProcess = process
         try? process.run()
+    }
+
+    private struct UsageCacheMetadata: Decodable {
+        let day: String
+        let nextPollAt: Double
     }
 }
 
@@ -799,36 +819,43 @@ enum Dashboard {
     /// Copies changed sources into the folder. Returns false while `bun install` still has to run.
     static func ready(source: URL, bun: String) -> Bool {
         let files = FileManager.default
-        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
-        var packagesChanged = false
-        for name in (try? files.contentsOfDirectory(atPath: source.path)) ?? [] {
-            let from = source.appendingPathComponent(name), to = folder.appendingPathComponent(name)
-            if files.contentsEqual(atPath: from.path, andPath: to.path) { continue }
-            try? files.removeItem(at: to)
-            try? files.copyItem(at: from, to: to)
-            if name == "bun.lock" || name == "package.json" { packagesChanged = true }
-        }
-        if !packagesChanged && files.fileExists(atPath: folder.appendingPathComponent("node_modules").path) { return true }
-        if !installing {
-            installing = true
-            let install = Process(), folder = folder
-            install.executableURL = URL(fileURLWithPath: bun)
-            install.arguments = ["install", "--frozen-lockfile"]
-            install.currentDirectoryURL = folder
-            install.terminationHandler = { finished in
-                // A lockfile this Bun cannot read falls back to the exact versions in package.json.
-                if finished.terminationStatus != 0 {
-                    let retry = Process()
-                    retry.executableURL = URL(fileURLWithPath: bun)
-                    retry.arguments = ["install"]
-                    retry.currentDirectoryURL = folder
-                    try? retry.run()
-                    retry.waitUntilExit()
-                }
-                Task { @MainActor in installing = false }
+        guard !installing else { return false }
+        let folder = folder
+        let receipt = folder.appendingPathComponent(".frozen-install.json")
+        let manifestData: Data
+        do {
+            try files.createDirectory(at: folder, withIntermediateDirectories: true)
+            for name in try files.contentsOfDirectory(atPath: source.path) {
+                let from = source.appendingPathComponent(name), to = folder.appendingPathComponent(name)
+                if files.contentsEqual(atPath: from.path, andPath: to.path) { continue }
+                try Data(contentsOf: from).write(to: to, options: .atomic)
             }
-            if (try? install.run()) == nil { installing = false }
+            let manifests = try ["package.json", "bun.lock"].map {
+                try Data(contentsOf: source.appendingPathComponent($0))
+            }
+            manifestData = try JSONEncoder().encode(manifests)
+        } catch {
+            return false
         }
+        if (try? Data(contentsOf: receipt)) == manifestData,
+           files.fileExists(atPath: folder.appendingPathComponent("node_modules").path) {
+            return true
+        }
+        if files.fileExists(atPath: receipt.path) {
+            do { try files.removeItem(at: receipt) } catch { return false }
+        }
+        installing = true
+        let install = Process()
+        install.executableURL = URL(fileURLWithPath: bun)
+        install.arguments = ["install", "--frozen-lockfile"]
+        install.currentDirectoryURL = folder
+        install.terminationHandler = { finished in
+            if finished.terminationReason == .exit && finished.terminationStatus == 0 {
+                try? manifestData.write(to: receipt, options: .atomic)
+            }
+            Task { @MainActor in installing = false }
+        }
+        do { try install.run() } catch { installing = false }
         return false
     }
 }

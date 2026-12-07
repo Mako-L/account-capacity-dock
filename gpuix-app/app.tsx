@@ -228,7 +228,7 @@ function App() {
   const [proxyKey, setProxyKey] = useState('')
   const [showNames, setShowNames] = useState(() => !existsSync(NAMES_FLAG))
   const [pinned, setPinned] = useState(() => !!PIN_STATE && existsSync(PIN_STATE))
-  const [observer, setObserver] = useState(() => readSettings().AGENT_OBSERVER !== '0')
+  const [observer, setObserver] = useState(() => (process.env.AGENT_OBSERVER || readSettings().AGENT_OBSERVER) === '1')
   const [showIdle, setShowIdle] = useState(() => readSettings().SHOW_IDLE_AGENTS === '1')
   const [showActivity, setShowActivity] = useState(() => readSettings().SHOW_AGENT_ACTIVITY === '1')
   const [dock, setDock] = useState(readDock)
@@ -282,7 +282,8 @@ function App() {
     catch { setMessage('Saving the setting failed.'); return false }
   }
   function toggleObserver() {
-    if (saveSetting('AGENT_OBSERVER', observer ? '0' : null)) setObserver(!observer)
+    if (process.env.AGENT_OBSERVER) return
+    if (saveSetting('AGENT_OBSERVER', observer ? '0' : '1')) setObserver(!observer)
   }
   function toggleIdle() {
     if (saveSetting('SHOW_IDLE_AGENTS', showIdle ? null : '1')) setShowIdle(!showIdle)
@@ -315,7 +316,9 @@ function App() {
   }
   const idleButton = <SmallButton label={showIdle ? 'Hide idle agents' : 'Show idle agents'} onClick={toggleIdle} />
   const activityButton = <SmallButton label={showActivity ? 'Hide recent activity' : 'Show recent activity'} onClick={toggleActivity} />
-  const observerButton = <SmallButton label={observer ? 'Turn the observer off' : 'Turn the observer on'} onClick={toggleObserver} />
+  const observerButton = process.env.AGENT_OBSERVER
+    ? <Text size={11} color={C.muted}>{`Observer ${observer ? 'on' : 'off'} via AGENT_OBSERVER`}</Text>
+    : <SmallButton label={observer ? 'Turn the observer off' : 'Turn the observer on'} onClick={toggleObserver} />
   const namesButton = <SmallButton label={showNames ? 'Hide account names' : 'Show account names'} onClick={toggleNames} />
   const current = accounts[Math.min(hovered, accounts.length - 1)]
 
